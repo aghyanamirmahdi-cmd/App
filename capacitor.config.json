@@ -1,0 +1,6 @@
+{
+  "appId": "app.promptbooklet",
+  "appName": "پرامپت مقاله‌نویسی",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
