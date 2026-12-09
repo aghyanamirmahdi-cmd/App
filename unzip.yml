@@ -1,0 +1,72 @@
+name: Unzip uploaded archive
+
+# هر فایل .zip که در ریشه‌ی ریپو آپلود شود، باز می‌شود، فایل‌ها سر جای خودشان
+# (از جمله .github/workflows) قرار می‌گیرند و خود zip حذف می‌شود.
+on:
+  push:
+    branches: [main, master]
+    paths: ["*.zip"]
+  workflow_dispatch:
+    inputs:
+      zip_name:
+        description: "نام فایل zip در ریشه‌ی ریپو (خالی = همه‌ی zipهای ریشه)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unzip
+  cancel-in-progress: false
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # برای قرار دادن فایل در .github/workflows توکن شخصی (PAT) با دسترسی workflow لازم است
+          token: ${{ secrets.PAT_TOKEN || github.token }}
+
+      - name: Extract zip into repo root
+        env:
+          ZIP_NAME: ${{ github.event.inputs.zip_name }}
+          HAS_PAT: ${{ secrets.PAT_TOKEN != '' }}
+        run: |
+          shopt -s nullglob
+          if [ -n "$ZIP_NAME" ]; then files=("$ZIP_NAME"); else files=(*.zip); fi
+          if [ ${#files[@]} -eq 0 ]; then echo "No zip file found. Nothing to do."; exit 0; fi
+
+          for z in "${files[@]}"; do
+            if [ ! -f "$z" ]; then echo "::warning::$z not found"; continue; fi
+            echo "Extracting $z"
+            tmp=$(mktemp -d)
+            unzip -q -o "$z" -d "$tmp"
+            rm -rf "$tmp/__MACOSX"
+
+            # اگر همه‌چیز داخل یک پوشه‌ی واحد است، آن پوشه را کنار بگذار
+            mapfile -t top < <(find "$tmp" -mindepth 1 -maxdepth 1)
+            src="$tmp"
+            if [ ${#top[@]} -eq 1 ] && [ -d "${top[0]}" ] && [ "$(basename "${top[0]}")" != ".github" ]; then
+              src="${top[0]}"
+            fi
+
+            # GITHUB_TOKEN اجازه‌ی تغییر workflowها را ندارد
+            if [ "$HAS_PAT" != "true" ] && [ -d "$src/.github/workflows" ]; then
+              echo "::warning::PAT_TOKEN secret is not set, so files in .github/workflows were skipped. Add a PAT with 'workflow' scope as secret PAT_TOKEN, or upload those files manually."
+              rm -rf "$src/.github/workflows"
+            fi
+
+            cp -a "$src"/. .
+            git rm -q -f -- "$z" 2>/dev/null || rm -f "$z"
+          done
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes."; exit 0; fi
+          git commit -m "Unzip uploaded archive"
+          git push
